@@ -12,43 +12,58 @@ from .core import Evidence, GitHubConnector, MockGitHubConnector, RewindAgent
 
 
 def demo(mock_connector: bool = False) -> int:
-    work = Path(tempfile.mkdtemp(prefix="rewind-demo-"))
-    (work / "app.py").write_text("def add(a, b):\n    return a - b  # BUG\n")
-    (work / "test_app.py").write_text(
-        "from app import add\nassert add(2, 3) == 5\nprint('ok')\n")
+    """Two-phase demo. A real Sprite restore restarts the machine and
+    kills this process, so phase 1 leaves a resume marker inside the
+    checkpoint; running `rewind demo` again after the restart resumes
+    at phase 2 and proves the filesystem came back."""
+    work = Path.home() / "rewind-demo-work"
+    work.mkdir(parents=True, exist_ok=True)
+    marker = work / ".rewind" / "demo-phase.json"
     conn = MockGitHubConnector() if mock_connector else GitHubConnector()
     agent = RewindAgent(work, connector=conn)
     print(f"[boot] backend={agent.backend.name} workdir={work}")
 
-    # 1) A bad fix: verify fails, agent rewinds itself.
-    r1 = agent.run_task(
-        "bad-fix",
-        "printf 'def add(a, b):\\n    return a * b\\n' > app.py",
-        "python3 test_app.py")
-    print(f"[task] bad-fix verdict={r1.verdict} rolled_back={r1.rolled_back} "
-          f"app.py={ (work/'app.py').read_text()!r}")
+    if not marker.exists():
+        (work / "app.py").write_text("def add(a, b):\n    return a - b  # BUG\n")
+        (work / "test_app.py").write_text(
+            "from app import add\nassert add(2, 3) == 5\nprint('ok')\n")
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(json.dumps({"phase": "awaiting-rewind"}))
+        # Bad fix: verify fails, agent rewinds its whole Sprite.
+        # On a real Sprite this process dies in the restore restart.
+        r1 = agent.run_task(
+            "bad-fix",
+            "printf 'def add(a, b):\\n    return a * b\\n' > app.py",
+            "python3 -B test_app.py")
+        print(f"[task] bad-fix verdict={r1.verdict} rolled_back={r1.rolled_back}")
+        # Local backend only: restore did not restart us, fall through.
 
-    # 2) The real fix: verify passes, change is kept.
+    # Phase 2: we are back on the checkpointed filesystem.
+    restored = (work / "app.py").read_text()
+    print(f"[rewind] app.py after restore={restored!r}")
+    assert "a - b" in restored, "restore did not bring back original app.py"
+    marker.unlink(missing_ok=True)
+    agent.evidence.add("resumed-after-rewind", {"app_py_restored": True})
+
     r2 = agent.run_task(
         "real-fix",
         "printf 'def add(a, b):\\n    return a + b\\n' > app.py",
-        "python3 test_app.py")
+        "python3 -B test_app.py")
     print(f"[task] real-fix verdict={r2.verdict} rolled_back={r2.rolled_back}")
 
-    # 3) Connector call: GitHub identity, key never on this machine.
     try:
         me = conn.whoami()
         print(f"[connector] github whoami login={me.get('login')} "
               f"mock={me.get('mock', False)}")
         agent.evidence.add("connector", {"provider": "github",
                                          "login": me.get("login")})
-    except Exception as e:  # honest failure, demo still proves rewind
+    except Exception as e:
         print(f"[connector] github unavailable: {e}")
 
     n = len(agent.evidence.path.read_text().splitlines())
     print(f"[evidence] {n} records, chain valid: "
           f"{Evidence.verify(agent.evidence.path)}")
-    return 0 if (r1.rolled_back and r2.verdict == "PASS") else 1
+    return 0 if r2.verdict == "PASS" else 1
 
 
 def serve(port: int) -> None:
