@@ -1,0 +1,107 @@
+"""Rewind CLI + tiny HTTP service (the Sprite's public face)."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import tempfile
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+from .core import Evidence, GitHubConnector, MockGitHubConnector, RewindAgent
+
+
+def demo(mock_connector: bool = False) -> int:
+    work = Path(tempfile.mkdtemp(prefix="rewind-demo-"))
+    (work / "app.py").write_text("def add(a, b):\n    return a - b  # BUG\n")
+    (work / "test_app.py").write_text(
+        "from app import add\nassert add(2, 3) == 5\nprint('ok')\n")
+    conn = MockGitHubConnector() if mock_connector else GitHubConnector()
+    agent = RewindAgent(work, connector=conn)
+    print(f"[boot] backend={agent.backend.name} workdir={work}")
+
+    # 1) A bad fix: verify fails, agent rewinds itself.
+    r1 = agent.run_task(
+        "bad-fix",
+        "printf 'def add(a, b):\\n    return a * b\\n' > app.py",
+        "python3 test_app.py")
+    print(f"[task] bad-fix verdict={r1.verdict} rolled_back={r1.rolled_back} "
+          f"app.py={ (work/'app.py').read_text()!r}")
+
+    # 2) The real fix: verify passes, change is kept.
+    r2 = agent.run_task(
+        "real-fix",
+        "printf 'def add(a, b):\\n    return a + b\\n' > app.py",
+        "python3 test_app.py")
+    print(f"[task] real-fix verdict={r2.verdict} rolled_back={r2.rolled_back}")
+
+    # 3) Connector call: GitHub identity, key never on this machine.
+    try:
+        me = conn.whoami()
+        print(f"[connector] github whoami login={me.get('login')} "
+              f"mock={me.get('mock', False)}")
+        agent.evidence.add("connector", {"provider": "github",
+                                         "login": me.get("login")})
+    except Exception as e:  # honest failure, demo still proves rewind
+        print(f"[connector] github unavailable: {e}")
+
+    n = len(agent.evidence.path.read_text().splitlines())
+    print(f"[evidence] {n} records, chain valid: "
+          f"{Evidence.verify(agent.evidence.path)}")
+    return 0 if (r1.rolled_back and r2.verdict == "PASS") else 1
+
+
+def serve(port: int) -> None:
+    work = Path(os.environ.get("REWIND_WORKDIR", ".")).resolve()
+    agent = RewindAgent(work, connector=GitHubConnector())
+
+    class H(BaseHTTPRequestHandler):
+        def _json(self, obj, code=200):
+            body = json.dumps(obj).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if self.path == "/":
+                self._json({"agent": "rewind", "backend": agent.backend.name,
+                            "chain_valid": Evidence.verify(agent.evidence.path)
+                            if agent.evidence.path.exists() else True})
+            elif self.path == "/whoami":
+                try:
+                    self._json(agent.connector.whoami())
+                except Exception as e:
+                    self._json({"error": str(e)}, 502)
+            else:
+                self._json({"error": "not found"}, 404)
+
+        def do_POST(self):
+            if self.path != "/task":
+                return self._json({"error": "not found"}, 404)
+            req = json.loads(self.rfile.read(
+                int(self.headers.get("Content-Length", 0))) or b"{}")
+            r = agent.run_task(req["label"], req["task"], req["verify"],
+                               approve=req.get("approve", True))
+            self._json({"verdict": r.verdict, "checkpoint": r.checkpoint_id,
+                        "rolled_back": r.rolled_back})
+
+        def log_message(self, *a):
+            pass
+
+    print(f"rewind serving on :{port} backend={agent.backend.name}")
+    HTTPServer(("0.0.0.0", port), H).serve_forever()
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(prog="rewind")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    d = sub.add_parser("demo"); d.add_argument("--mock-connector", action="store_true")
+    s = sub.add_parser("serve"); s.add_argument("--port", type=int, default=8080)
+    a = p.parse_args()
+    raise SystemExit(demo(a.mock_connector) if a.cmd == "demo" else serve(a.port))
+
+
+if __name__ == "__main__":
+    main()
