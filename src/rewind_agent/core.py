@@ -105,12 +105,21 @@ class SpriteCheckpoint:
                              capture_output=True, text=True, timeout=120)
         if out.returncode != 0:
             raise RuntimeError(f"sprite-env checkpoint failed: {out.stderr.strip()}")
-        return out.stdout.strip().split()[-1] if out.stdout.strip() else label
+        # sprite-env prints JSON with checkpoint_id "cp:...:vN"; restore
+        # only accepts the local id ("vN") — verified live 27 Dec 2026.
+        try:
+            data = json.loads(out.stdout)
+            return data["drives"][0]["local_id"]
+        except (ValueError, KeyError, IndexError, TypeError):
+            return out.stdout.strip().split()[-1] if out.stdout.strip() else label
 
     def restore(self, cid: str) -> None:
         # Restarts the Sprite; the agent comes back on the old filesystem.
-        subprocess.run(["sprite-env", "checkpoint", "restore", cid, "--yes"],
-                       capture_output=True, text=True, timeout=120)
+        out = subprocess.run(["sprite-env", "checkpoint", "restore", cid],
+                             capture_output=True, text=True, timeout=120)
+        if out.returncode != 0:
+            raise RuntimeError(
+                f"sprite-env restore failed: {out.stderr.strip() or out.stdout.strip()}")
 
 
 # ---------- connector: GitHub through the Sprites gateway ----------
