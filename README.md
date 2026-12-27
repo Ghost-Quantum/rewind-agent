@@ -39,7 +39,8 @@ org → Connectors → GitHub — and granting the Sprite access):
 
 ```bash
 pip install .
-rewind demo            # bad fix -> rewind, real fix -> kept, GitHub whoami
+rewind demo            # phase 1: bad fix -> Sprite rewinds + restarts
+rewind demo            # phase 2 (after restart): resumes, real fix kept
 rewind serve --port 8080
 ```
 
@@ -49,15 +50,29 @@ Locally, with the connector mocked and labeled as such:
 PYTHONPATH=src python3 -m rewind_agent.cli demo --mock-connector
 ```
 
-Demo output (local backend, mock connector — honest labels):
+Live demo output (real Sprite `rewind-agent`, org `email-result`,
+27 Dec 2026). Phase 1 checkpoints, applies a bad fix, verification
+fails, and the restore restarts the whole Sprite — the phase-1 process
+dies with the machine, which is the point. Phase 2 resumes from a
+marker left inside the checkpoint:
 
 ```
-[boot] backend=local-snapshot workdir=/tmp/rewind-demo-...
-[task] bad-fix verdict=FAIL rolled_back=True app.py='def add(a, b):\n    return a - b  # BUG\n'
+$ rewind demo        # phase 1: websocket drops as the Sprite restarts
+$ cat ~/rewind-demo-work/app.py
+def add(a, b):
+    return a - b  # BUG          <- original bytes, bad fix gone
+$ rewind demo        # phase 2
+[boot] backend=sprites-checkpoint workdir=/home/sprite/rewind-demo-work
+[rewind] app.py after restore='def add(a, b):\n    return a - b  # BUG\n'
 [task] real-fix verdict=PASS rolled_back=False
-[connector] github whoami login=rewind-demo mock=True
-[evidence] 7 records, chain valid: True
+[connector] github unavailable: No GitHub connector found. ...
+[evidence] 4 records, chain valid: True
 ```
+
+Live-run lessons baked into the code: `sprite-env checkpoint create`
+returns JSON and restore only accepts the local id (`vN`), `/tmp` is
+not checkpointed (workdir lives on the rootfs), and a restore is a
+machine restart, so the agent resumes from state inside the checkpoint.
 
 HTTP face: `GET /` status + chain validity, `GET /whoami` GitHub identity
 via connector, `POST /task {label, task, verify, approve}`.
@@ -70,9 +85,11 @@ report needs no key.
 
 ## Status (honest)
 
-Code-complete and verified locally (5/5 tests, demo above). Live Sprite
-run pending Fly account signup (Free plan, $1 credit, no card) + GitHub
-connector grant; the on-Sprite path uses only documented `sprite-env`
-checkpoint and connector-gateway surfaces.
+Verified live on a real Sprite (27 Dec 2026, output above): checkpoint,
+bad-fix rewind with full machine restart, resume, real-fix PASS,
+evidence chain valid. 5/5 local tests. The one piece not yet live is
+the GitHub connector call — it needs the connector added in the Fly
+dashboard and granted to the Sprite; discovery already returns the
+setup URL and the code path carries no Authorization header.
 
 MIT. Built by GHOST CORP QUANTUM.
