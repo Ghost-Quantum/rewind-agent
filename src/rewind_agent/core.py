@@ -135,13 +135,31 @@ class GitHubConnector:
             "REWIND_GATEWAY", "http://sprite.internal/v1/gateway")).rstrip("/")
         self.connection_id = connection_id or os.environ.get("REWIND_GITHUB_CONNECTION", "")
 
+    @staticmethod
+    def parse_discovery(stdout: str) -> str | None:
+        """Extract gateway_base_url from `sprite-env connectors find` JSON.
+
+        Verified live 27 Dec 2026: output is one JSON object with
+        match="connected" and connector.gateway_base_url. Returns None
+        when no connected connector is present."""
+        try:
+            data = json.loads(stdout)
+        except (ValueError, TypeError):
+            return None
+        if data.get("match") != "connected":
+            return None
+        url = (data.get("connector") or {}).get("gateway_base_url")
+        return url.rstrip("/") if url else None
+
     def discover(self) -> str:
         """Ask sprite-env where this Sprite's GitHub connector lives."""
         if shutil.which("sprite-env"):
             out = subprocess.run(["sprite-env", "connectors", "find", "github"],
                                  capture_output=True, text=True, timeout=30)
-            if out.returncode == 0 and "gateway" in out.stdout:
-                return out.stdout.strip().split()[-1].rstrip("/")
+            if out.returncode == 0:
+                url = self.parse_discovery(out.stdout)
+                if url:
+                    return url
         if self.connection_id:
             return f"{self.gateway}/github/{self.connection_id}"
         raise RuntimeError(
