@@ -39,6 +39,7 @@ org → Connectors → GitHub — and granting the Sprite access):
 
 ```bash
 pip install .
+rewind whoami          # GitHub identity via connector gateway, no auth header
 rewind demo            # phase 1: bad fix -> Sprite rewinds + restarts
 rewind demo            # phase 2 (after restart): resumes, real fix kept
 rewind serve --port 8080
@@ -65,31 +66,45 @@ $ rewind demo        # phase 2
 [boot] backend=sprites-checkpoint workdir=/home/sprite/rewind-demo-work
 [rewind] app.py after restore='def add(a, b):\n    return a - b  # BUG\n'
 [task] real-fix verdict=PASS rolled_back=False
-[connector] github unavailable: No GitHub connector found. ...
-[evidence] 4 records, chain valid: True
+[connector] github whoami login=Ghost-Quantum mock=False
+[evidence] 9 records, chain valid: True
+```
+
+Connector proof, same Sprite, 27 Dec 2026 — discovery returns
+`match: connected` with a `gateway_base_url`, and the call carries no
+Authorization header and no key exists in the Sprite's environment:
+
+```
+$ rewind whoami
+[connector] gateway=http://sprite.internal/v1/gateway/github/<connection_id>
+[connector] github whoami login=Ghost-Quantum id=357796776 (no Authorization header sent)
+$ env | grep -iE 'github|token|api_key'
+(no matches — the credential never entered the Sprite)
 ```
 
 Live-run lessons baked into the code: `sprite-env checkpoint create`
 returns JSON and restore only accepts the local id (`vN`), `/tmp` is
-not checkpointed (workdir lives on the rootfs), and a restore is a
-machine restart, so the agent resumes from state inside the checkpoint.
+not checkpointed (workdir lives on the rootfs), a restore is a
+machine restart so the agent resumes from state inside the checkpoint,
+and `sprite-env connectors find` returns JSON whose
+`connector.gateway_base_url` is the call base.
 
 HTTP face: `GET /` status + chain validity, `GET /whoami` GitHub identity
 via connector, `POST /task {label, task, verify, approve}`.
 
 ## Tests
 
-5 tests: rollback restores pre-task bytes, verified task commits,
+6 tests: rollback restores pre-task bytes, verified task commits,
 unapproved change rolls back, evidence chain detects tampering, connector
-report needs no key.
+report needs no key, discovery JSON parsing.
 
 ## Status (honest)
 
 Verified live on a real Sprite (27 Dec 2026, output above): checkpoint,
 bad-fix rewind with full machine restart, resume, real-fix PASS,
-evidence chain valid. 5/5 local tests. The one piece not yet live is
-the GitHub connector call — it needs the connector added in the Fly
-dashboard and granted to the Sprite; discovery already returns the
-setup URL and the code path carries no Authorization header.
+evidence chain valid, and the GitHub connector call end to end —
+discovery `match: connected`, whoami `Ghost-Quantum` through the
+gateway with no Authorization header and no key on the Sprite. 6/6
+local tests. Nothing in the demo path is mocked on the Sprite.
 
 MIT. Built by GHOST CORP QUANTUM.
