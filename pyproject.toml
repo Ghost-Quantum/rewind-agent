@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+[project]
+name = "rewind-agent"
+version = "0.1.0"
+description = "Personal agent on a Fly.io Sprite that checkpoints itself before risky work and rewinds on failure; GitHub via Sprites connector, key off-Sprite"
+requires-python = ">=3.10"
+license = {text = "MIT"}
+dependencies = []
+[project.scripts]
+rewind = "rewind_agent.cli:main"
+[tool.setuptools.packages.find]
+where = ["src"]
