@@ -2,7 +2,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
-from rewind_agent.core import Evidence, MockGitHubConnector, RewindAgent
+from rewind_agent.core import (Evidence, GitHubConnector,
+                               MockGitHubConnector, RewindAgent)
 
 
 def make(tmp_path):
@@ -38,6 +39,16 @@ def test_evidence_chain_and_tamper(tmp_path):
     lines[0] = lines[0].replace("checkpoint", "forged!!")
     a.evidence.path.write_text("\n".join(lines) + "\n")
     assert not Evidence.verify(a.evidence.path)
+
+
+def test_discovery_parses_connected_json():
+    # Shape verified live on a real Sprite, 27 Dec 2026.
+    out = ('{"match":"connected","connector":{"gateway_base_url":'
+           '"http://sprite.internal/v1/gateway/github/conn123"}}')
+    assert GitHubConnector.parse_discovery(out) == \
+        "http://sprite.internal/v1/gateway/github/conn123"
+    assert GitHubConnector.parse_discovery('{"match":"available"}') is None
+    assert GitHubConnector.parse_discovery("not json") is None
 
 
 def test_connector_needs_no_key(tmp_path):
