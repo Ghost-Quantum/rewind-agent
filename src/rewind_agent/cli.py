@@ -114,7 +114,15 @@ def main() -> None:
     sub = p.add_subparsers(dest="cmd", required=True)
     d = sub.add_parser("demo"); d.add_argument("--mock-connector", action="store_true")
     s = sub.add_parser("serve"); s.add_argument("--port", type=int, default=8080)
+    sub.add_parser("whoami")
     a = p.parse_args()
+    if a.cmd == "whoami":
+        conn = GitHubConnector()
+        print(f"[connector] gateway={conn.discover()}")
+        me = conn.whoami()
+        print(f"[connector] github whoami login={me.get('login')} "
+              f"id={me.get('id')} (no Authorization header sent)")
+        raise SystemExit(0)
     raise SystemExit(demo(a.mock_connector) if a.cmd == "demo" else serve(a.port))
 
 
